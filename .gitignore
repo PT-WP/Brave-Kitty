@@ -1,0 +1,18 @@
+# Godot / IDE / build output
+.godot/
+.idea/
+build/
+__pycache__/
+# signing keys never belong in here
+*.keystore
+*.jks
+# leftovers of the old realistic look, not used by the game any more
+concept/
+tools/make_tree_lite.gd*
+tools/fonts/Roboto*
+assets/real/
+assets/textures/
+assets/models/animals_real/
+assets/models/cars/
+assets/models/nature/
+assets/models/street/

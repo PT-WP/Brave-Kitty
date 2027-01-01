@@ -1,0 +1,59 @@
+# Every push to main builds the signed Android APK and publishes it as a release.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", LICENSE, .gitignore]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release  # one after the other, otherwise two runs could pick the same version
+env:
+  GODOT_VERSION: 4.8-stable
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags decide the version number
+      - name: Check the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::Secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD are missing (see README)."
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
+      - name: Install Godot
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION
+          for f in "Godot_v${GODOT_VERSION}_linux.x86_64.zip" "Godot_v${GODOT_VERSION}_export_templates.tpz" SHA512-SUMS.txt; do
+            curl -sSfLO --retry 3 "$base/$f"
+          done
+          sha512sum --ignore-missing -c SHA512-SUMS.txt
+          unzip -q "Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          templates=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
+          mkdir -p "$templates" ~/.config/godot
+          unzip -q -j "Godot_v${GODOT_VERSION}_export_templates.tpz" -d "$templates"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$ANDROID_HOME" "$JAVA_HOME_17_X64" > ~/.config/godot/editor_settings-${GODOT_VERSION%-*}.tres
+      - name: Build
+        id: build
+        env:
+          GODOT: ${{ runner.temp }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: bravekitty
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: tools/build_release.sh "$RUNNER_TEMP/out/BraveKitty.apk"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          mv "$RUNNER_TEMP/out/BraveKitty.apk" "BraveKitty-$VERSION.apk"
+          gh release create "v$VERSION" "BraveKitty-$VERSION.apk" --target "$GITHUB_SHA" --title "BraveKitty $VERSION" --generate-notes
