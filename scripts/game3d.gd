@@ -352,6 +352,8 @@ func _physics_process(_delta: float) -> void:
 		player.try_relieve("pee")
 	elif Input.is_action_just_pressed("poop"):
 		player.try_relieve("poop")
+	hud.show_charge(hud.pee_button, player.relief_charge("pee"))
+	hud.show_charge(hud.poop_button, player.relief_charge("poop"))
 	_check_steps()
 	_drain_energy(_delta)
 	var pp := player.global_position

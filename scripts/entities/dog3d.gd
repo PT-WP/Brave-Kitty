@@ -25,6 +25,7 @@ const HIT_DIST := 0.6
 const FLEE_TIME := 6.0
 const FLEE_SPEED := 5.5
 const GONE_TIME := 180.0
+const GONE_TIME_QUEST := 20.0  ## at most this long while a quest needs the dog
 ## Comes back at a park spot at least this far from the cat.
 const RETURN_DIST := 20.0
 const SULK_TIME := 10.0
@@ -58,7 +59,7 @@ func setup(l: CityLayout, p: Player3D, start_map: Vector2) -> void:
 func _ready() -> void:
 	entity_id = GameState.new_id()
 	collision_layer = 4
-	collision_mask = 1
+	collision_mask = 1 | CityWorld.LAYER_FLAT
 	var cs := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = 0.25
@@ -214,6 +215,8 @@ func _physics_process(delta: float) -> void:
 			if timer <= 0.0:
 				_vanish()
 		S.GONE:
+			if QuestManager.is_current("play", "dog"):
+				timer = minf(timer, GONE_TIME_QUEST)
 			if timer <= 0.0:
 				_come_back()
 			return

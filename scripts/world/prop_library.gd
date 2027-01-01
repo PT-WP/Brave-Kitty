@@ -136,6 +136,19 @@ static func _add_collision(body: StaticBody3D, p: Dictionary, pos: Vector3) -> v
 			c.height = 1.0
 			cs.shape = c
 			cs.position = pos + Vector3(0, 0.5, 0)
+		"bench":
+			# seat the cat can hop onto, and the backrest (sizes as in ToyProps)
+			var turn := Basis(Vector3.UP, float(p.rot))
+			var seat := BoxShape3D.new()
+			seat.size = Vector3(1.7, 0.485, 0.5)
+			cs.shape = seat
+			cs.transform = Transform3D(turn, pos + Vector3(0, 0.2425, 0))
+			var back := CollisionShape3D.new()
+			var bb := BoxShape3D.new()
+			bb.size = Vector3(1.7, 1.06, 0.15)  # a bit too high for the automatic hop from the seat
+			back.shape = bb
+			back.transform = Transform3D(turn, pos + turn * Vector3(0, 0.53, -0.325))
+			body.add_child(back)
 		"fountain":
 			# basin floor just under the water (the cat wades in), rim the cat can
 			# jump onto, column in the middle

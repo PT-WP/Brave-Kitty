@@ -6,11 +6,17 @@ extends Node3D
 const T := Map3D.TILE
 const WATER_Y := -0.18
 const LAKE_BED_Y := -0.9
+const ROAD_Y := -0.14  ## roads lie this much below the sidewalks (0)
 const DECK_Y := 0.24  ## top of the dock: the cat hops up there
+const KERB_TOP := 0.012
 const DECK_MARGIN := 0.1  ## the deck is this much narrower than its cells (each side)
-## Collision layer of the dock. Only the cat and the camera use it; the dog and
-## people take their height from ground_y().
+## Collision layer of the ground with its steps (roads, sidewalks, dock). Only
+## the cat and the camera use it. The dog runs on one flat plane (LAYER_FLAT);
+## the dog, people and things take their visible height from ground_y().
 const LAYER_DECK := 8
+const LAYER_FLAT := 16
+
+static var _ground_layout: CityLayout  ## for ground_y()
 
 var layout := CityLayout.new()
 var props_root: Node3D
@@ -21,6 +27,7 @@ func build() -> void:
 	GameState.arm_crash_guard()
 	add_child(Cartoon.new())  # restyles everything added from here on
 	layout.build()
+	_ground_layout = layout
 	_environment()
 	_ground()
 	_lake()
@@ -132,7 +139,7 @@ func _ground() -> void:
 						shade = rng.randf_range(0.9, 1.06)
 						if layout.kind(Vector2i(x, y)) == G.YARD:
 							shade *= 0.95
-					_quad(st, x * T, y * T, T, T, 0.0, g.size, Color(shade, shade, shade))
+					_quad(st, x * T, y * T, T, T, ROAD_Y if gname == "asphalt" else 0.0, g.size, Color(shade, shade, shade))
 					count += 1
 		if count == 0:
 			continue
@@ -224,12 +231,15 @@ func _lake() -> void:
 			add_child(post)
 
 
-## Height of the walkable ground at a world position (the dock is raised).
+## Height of the walkable ground at a world position (the dock is
+## raised, the roads lie lower).
 static func ground_y(p: Vector3) -> float:
 	var r := Rect2(CityLayout.DOCK)
 	var on_deck := p.x > r.position.x * T and p.x < r.end.x * T \
 		and p.z > r.position.y * T + DECK_MARGIN and p.z < r.end.y * T - DECK_MARGIN
-	return DECK_Y if on_deck else 0.0
+	if on_deck:
+		return DECK_Y
+	return ROAD_Y if _ground_layout and _ground_layout.is_road(_ground_layout.kind_at(Map3D.to_map(p))) else 0.0
 
 
 func _dock_cells() -> Array[Vector2i]:
@@ -263,7 +273,7 @@ func _road_markings() -> void:
 	var G := CityLayout.G
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var y := 0.012
+	var y := ROAD_Y + 0.012
 	for cy in range(CityLayout.LO, CityLayout.HI):
 		for cx in range(CityLayout.LO, CityLayout.HI):
 			var k := layout.kind(Vector2i(cx, cy))
@@ -294,9 +304,7 @@ func _collisions() -> void:
 	body.collision_layer = 1
 	body.collision_mask = 0
 	add_child(body)
-	var floor_shape := CollisionShape3D.new()
-	floor_shape.shape = WorldBoundaryShape3D.new()
-	body.add_child(floor_shape)
+	_ground_collision()
 	var A := CityLayout.LO * T
 	var W := CityLayout.SIZE * T
 	var M := A + W * 0.5
@@ -331,6 +339,47 @@ func _collisions() -> void:
 	deck.add_child(dcs)
 
 
+## Ground the cat walks on: one box per area of equal height (few big rectangles
+## instead of thousands of cells). Nothing may lie just below another surface,
+## or the cat's floor snapping pulls it through.
+func _ground_collision() -> void:
+	var flat := StaticBody3D.new()
+	flat.collision_layer = LAYER_FLAT
+	flat.collision_mask = 0
+	add_child(flat)
+	var fs := CollisionShape3D.new()
+	fs.shape = WorldBoundaryShape3D.new()
+	flat.add_child(fs)
+	var body := StaticBody3D.new()
+	body.collision_layer = LAYER_DECK
+	body.collision_mask = 0
+	add_child(body)
+	var done := {}
+	for y in range(CityLayout.LO, CityLayout.HI):
+		for x in range(CityLayout.LO, CityLayout.HI):
+			var c := Vector2i(x, y)
+			if done.has(c):
+				continue
+			var road := layout.is_road(layout.kind(c))
+			var fits := func(n: Vector2i) -> bool:
+				return layout.in_bounds(n) and not done.has(n) and layout.is_road(layout.kind(n)) == road
+			var w := 1
+			while fits.call(Vector2i(x + w, y)):
+				w += 1
+			var h := 1
+			while range(w).all(func(i: int) -> bool: return fits.call(Vector2i(x + i, y + h))):
+				h += 1
+			for j in h:
+				for i in w:
+					done[Vector2i(x + i, y + j)] = true
+			var cs := CollisionShape3D.new()
+			var b := BoxShape3D.new()
+			b.size = Vector3(w * T, 2.0, h * T)
+			cs.shape = b
+			cs.position = Vector3((x + w * 0.5) * T, (ROAD_Y if road else 0.0) - 1.0, (y + h * 0.5) * T)
+			body.add_child(cs)
+
+
 # ------------------------------------------------------------------ grass
 var _lawn_mat: ShaderMaterial
 
@@ -350,7 +399,7 @@ func lawn_material() -> ShaderMaterial:
 
 
 # ------------------------------------------------------------------ curbs
-## Kerb stones between sidewalks and roads (lowered at zebra crossings).
+## Kerb stones: the step between sidewalks and the lower roads.
 func _curbs() -> void:
 	var G := CityLayout.G
 	var xfs: Array[Transform3D] = []
@@ -361,15 +410,15 @@ func _curbs() -> void:
 				continue
 			for d in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
 				var n: Vector2i = c + d
-				if not layout.in_bounds(n) or not layout.kind(n) in [G.ROAD, G.ROAD_X, G.ROAD_Y]:
+				if not layout.in_bounds(n) or not layout.is_road(layout.kind(n)):
 					continue
-				var centre := Vector3((cx + 0.5 + d.x * 0.5) * T, 0.06, (cy + 0.5 + d.y * 0.5) * T) - Vector3(d.x, 0, d.y) * 0.09
+				var centre := Vector3((cx + 0.5 + d.x * 0.5) * T, (ROAD_Y + KERB_TOP) * 0.5, (cy + 0.5 + d.y * 0.5) * T) - Vector3(d.x, 0, d.y) * 0.09
 				var b := Basis.IDENTITY if d.y != 0 else Basis(Vector3.UP, PI / 2)
 				xfs.append(Transform3D(b, centre))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var box := BoxMesh.new()
-	box.size = Vector3(T, 0.12, 0.18)
+	box.size = Vector3(T, KERB_TOP - ROAD_Y, 0.18)
 	mm.mesh = box
 	mm.instance_count = xfs.size()
 	for i in xfs.size():

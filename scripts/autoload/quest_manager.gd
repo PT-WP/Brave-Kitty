@@ -54,6 +54,10 @@ func report(type: String, key: String, amount: int = 1) -> void:
 		quest_changed.emit(current, progress)
 
 
+func is_current(type: String, key: String) -> bool:
+	return not current.is_empty() and current.type == type and current.key == key
+
+
 func target_position() -> Variant:
 	if not current.is_empty() and current.type == "visit":
 		return PLACES[current.key].pos

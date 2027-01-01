@@ -13,17 +13,17 @@ const RUN_SPEED := 5.2
 const POUNCE_SPEED := 6.5
 const POUNCE_UP := 4.2
 const GRAVITY := 14.0
-## Little hop onto / off low steps (the dock).
-const HOP_UP := 3.3
+## Little hop onto / off low steps (kerbs, the dock, benches).
+const HOP_CLEARANCE := 0.14  ## jumps at most this much higher than the step
 const HOP_DOWN := 2.0
 const STEP_MIN := 0.1
-const STEP_MAX := 0.35
+const STEP_MAX := 0.52
 const POUNCE_COOLDOWN := 0.8
 const INVULN_TIME := 1.6
 const TURN_SPEED := 10.0
 const ATTACK_COOLDOWN := 0.38
 const BITE_COOLDOWN := 0.6  ## a bite hits harder but takes longer
-const RELIEF_COOLDOWN := {"pee": 4.0, "poop": 8.0}
+const RELIEF_COOLDOWN := {"pee": 15.0, "poop": 30.0}  ## seconds to recharge
 const SQUAT_TIME := 1.0
 const ATTACK_TIME := 0.28
 
@@ -58,13 +58,16 @@ const NAP_DELAY := 6.0
 var napping := false
 var _idle := 0.0
 signal nap_started
+## Meows now and then while awake (seconds between two meows, min / max).
+const MEOW_PAUSE := Vector2(15.0, 40.0)
+var _next_meow := randf_range(MEOW_PAUSE.x, MEOW_PAUSE.y)
 
 
 func _ready() -> void:
 	entity_id = GameState.new_id()
 	collision_layer = 2
 	collision_mask = 1 | CityWorld.LAYER_DECK
-	floor_snap_length = 0.3
+	floor_snap_length = 0.08  # more would pull the cat into the ground after a teleport
 	var cs := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = 0.2
@@ -132,6 +135,11 @@ func try_relieve(kind: String) -> bool:
 	velocity.z = 0.0
 	relieved.emit(kind)
 	return true
+
+
+## How far pee / poop has recharged, 0 to 1 (ready).
+func relief_charge(kind: String) -> float:
+	return 1.0 - relief_cd[kind] / RELIEF_COOLDOWN[kind]
 
 
 ## Turn instantly towards a target (auto aim for attacks).
@@ -228,6 +236,11 @@ func _physics_process(delta: float) -> void:
 		_zzz.modulate.a = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.004)
 		if sleep_left <= 0.0:
 			_wake()
+	if alive and not napping:
+		_next_meow -= delta
+		if _next_meow <= 0.0:
+			_next_meow = randf_range(MEOW_PAUSE.x, MEOW_PAUSE.y)
+			Sfx.play("meow", 0.12, -6.0)
 	pounce_cd = maxf(0.0, pounce_cd - delta)
 	attack_cd = maxf(0.0, attack_cd - delta)
 	attacking = maxf(0.0, attacking - delta)
@@ -265,31 +278,57 @@ func _physics_process(delta: float) -> void:
 	_animate()
 
 
-## Hops when the ground just ahead is a low step up or down.
+## Hops when the ground ahead is a low step up or down (dock, bench).
 func _hop_step(dir: Vector3) -> void:
 	var v := Vector2(velocity.x, velocity.z).length()
-	# jump off early enough to clear the edge, but step down only right at it
-	var up := _step_height(dir * (0.27 + v * 0.09))
-	if up > STEP_MIN:
-		velocity.y = HOP_UP
-	elif _step_height(dir * (0.1 + v * 0.03)) < -STEP_MIN:
-		velocity.y = HOP_DOWN
-	else:
-		return
-	Sfx.play("pounce", 0.15, -14.0)
+	# sliding along an edge at a shallow angle: hop straight up it
+	if is_on_wall() and dir.dot(-get_wall_normal()) > 0.1:
+		var side := -Vector3(get_wall_normal().x, 0, get_wall_normal().z).normalized()
+		var edge := _step_height(side * 0.3)
+		if edge > STEP_MIN and edge <= STEP_MAX:
+			velocity += side * maxf(0.0, 1.2 - velocity.dot(side))
+			_hop(sqrt(2.0 * GRAVITY * (edge + minf(HOP_CLEARANCE, edge * 0.6))), edge)
+			return
+	# look ahead bit by bit: nothing behind a wall or a backrest counts
+	var ahead := 0.25
+	while ahead < 0.35 + v * 0.18:
+		var h := _step_height(dir * ahead)
+		if h > STEP_MAX:
+			break
+		if h > STEP_MIN:
+			# jump off just early enough to be up there at the edge
+			var extra := minf(HOP_CLEARANCE, h * 0.6)
+			var up := sqrt(2.0 * GRAVITY * (h + extra))
+			var rise := (up - sqrt(2.0 * GRAVITY * extra)) / GRAVITY
+			if ahead <= 0.3 + v * rise:
+				_hop(up, h)
+			return
+		ahead += 0.12
+	# step down only right at the edge
+	var down := _step_height(dir * (0.1 + v * 0.03))
+	if down < -STEP_MIN:
+		_hop(HOP_DOWN if down < -0.2 else HOP_DOWN * 0.7, down)
 
 
-## Height of the ground at an offset relative to the cat; 0 if there is no low
-## step (flat ground, a wall or the lake).
+func _hop(up_speed: float, step: float) -> void:
+	velocity.y = up_speed
+	if absf(step) > 0.2:  # kerbs are too frequent for a sound
+		Sfx.play("pounce", 0.15, -14.0)
+
+
+## Height of the ground at an offset relative to the cat: INF for a wall or the
+## lake, 0 where it drops too far for a hop.
 func _step_height(offset: Vector3) -> float:
 	var from := global_position + offset + Vector3.UP
-	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.5, collision_mask, [get_rid()])
+	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.6, collision_mask, [get_rid()])
 	q.hit_from_inside = true  # inside a wall or the lake's barrier: normal is zero
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty() or hit.normal.y < 0.7:
+	if hit.is_empty():
 		return 0.0
+	if hit.normal.y < 0.7:
+		return INF
 	var h: float = hit.position.y - global_position.y
-	return h if absf(h) <= STEP_MAX else 0.0
+	return h if h >= -STEP_MAX else 0.0
 
 
 func _animate() -> void:

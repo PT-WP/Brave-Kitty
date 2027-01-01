@@ -68,7 +68,7 @@ func setup(map_points: Array[Vector2], start_frac: float, model_index: int, p: P
 	loop = is_loop
 	points.clear()
 	for m in map_points:
-		points.append(Map3D.to_world(m))
+		points.append(Map3D.to_world(m, CityWorld.ROAD_Y))
 	_total = 0.0
 	for i in (points.size() if loop else points.size() - 1):
 		_total += points[i].distance_to(points[(i + 1) % points.size()])

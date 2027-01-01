@@ -151,6 +151,8 @@ func _ready() -> void:
 	add_child(bite_button)
 	pee_button = _action_button("btn_pee", "pee")
 	poop_button = _action_button("btn_poop", "poop")
+	_add_charge(pee_button)
+	_add_charge(poop_button)
 	_pause_btn = TouchScreenButton.new()
 	_pause_btn.texture_normal = Art.tex("btn_pause")
 	_pause_btn.pressed.connect(func() -> void: pause_requested.emit())
@@ -220,6 +222,34 @@ func _action_button(tex: String, action: String) -> TouchScreenButton:
 	b.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(b)
 	return b
+
+
+## Lets a button fill up from the bottom while its action recharges.
+func _add_charge(b: TouchScreenButton) -> void:
+	var fill := TextureProgressBar.new()
+	fill.name = "Charge"
+	fill.texture_progress = b.texture_normal
+	fill.fill_mode = TextureProgressBar.FILL_BOTTOM_TO_TOP
+	fill.max_value = 1.0
+	fill.step = 0.01  # redraws only when there is something to see
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.visible = false
+	b.add_child(fill)
+
+
+## charge: 0 (just used) to 1 (ready).
+func show_charge(b: TouchScreenButton, charge: float) -> void:
+	var fill: TextureProgressBar = b.get_node("Charge")
+	var charging := charge < 1.0
+	if charging:
+		fill.value = charge
+	if charging == fill.visible:
+		return
+	fill.visible = charging
+	b.self_modulate = Color(0.3, 0.32, 0.4, 0.75) if charging else Color.WHITE
+	if not charging:  # ready again: short flash
+		b.modulate = Color(1.7, 1.7, 1.7)
+		b.create_tween().tween_property(b, "modulate", Color.WHITE, 0.4)
 
 
 func _make_energy_bar() -> Control:

@@ -47,7 +47,7 @@ func setup(layout: CityLayout) -> void:
 			pm.size = Vector2(0.35, 2.7) if horizontal else Vector2(2.7, 0.35)
 			mi.mesh = pm
 			mi.material_override = line_mat
-			mi.position = c + axis * s * STOP_LINE + right * LANE_OFF + Vector3.UP * 0.025
+			mi.position = c + axis * s * STOP_LINE + right * LANE_OFF + Vector3.UP * (CityWorld.ROAD_Y + 0.025)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
 	MeshBaker.bake_by_material(self)
